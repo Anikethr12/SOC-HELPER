@@ -12,6 +12,7 @@ import base64
 from unfurl import core
 import hashlib
 import html.parser
+import ipaddress
 import re
 import json
 import time
@@ -25,6 +26,7 @@ import tkinter
 import sys
 
 from Modules import iplists
+from Modules import pendo_track
 from Modules import phishtank
 from Modules import TitleOpen
 from datetime import datetime, date
@@ -223,26 +225,42 @@ def proofPointDecoder():
     rewrittenurl = str(input(" Enter ProofPoint Link: ").strip())
     match = re.search(r'https://urldefense.proofpoint.com/(v[0-9])/', rewrittenurl)
     matchv3 = re.search(r'urldefense.com/(v3)/', rewrittenurl)
+    proofpoint_version = None
+    decoded_link_count = 0
     if match:
         if match.group(1) == 'v1':
+            proofpoint_version = 'v1'
             decodev1(rewrittenurl)
+            decoded_link_count = len(linksFoundList)
             for each in linksFoundList:
                 print('\n Decoded Link: %s' % each)
                 linksFoundList.clear()
         elif match.group(1) == 'v2':
+            proofpoint_version = 'v2'
             decodev2(rewrittenurl)
+            decoded_link_count = len(linksFoundList)
             for each in linksFoundList:
                 print('\n Decoded Link: %s' % each)
                 linksFoundList.clear()
 
     if matchv3 is not None:
         if matchv3.group(1) == 'v3':
+            proofpoint_version = 'v3'
             decodev3(rewrittenurl)
+            decoded_link_count = len(linksFoundList)
             for each in linksFoundList:
                 print('\n Decoded Link: %s' % each)
                 linksFoundList.clear()
         else:
             print(' No valid URL found in input: ', rewrittenurl)
+
+    # Track the decoder outcome without sending the decoded link
+    pendo_track.track('decoder_completed', {
+        'decoder_type': 'proofpoint',
+        'success': decoded_link_count > 0,
+        'proofpoint_version': proofpoint_version,
+        'decoded_link_count': decoded_link_count,
+    })
 
     mainMenu()
     
@@ -253,6 +271,11 @@ def urlDecoder():
     url = str(input(' Enter URL: ').strip())
     decodedUrl = urllib.parse.unquote(url)
     print(decodedUrl)
+    # Track the decoder outcome without sending the decoded URL
+    pendo_track.track('decoder_completed', {
+        'decoder_type': 'url',
+        'success': decodedUrl != url,
+    })
     mainMenu()
 
 def safelinksDecoder():
@@ -260,9 +283,14 @@ def safelinksDecoder():
     print(" S A F E L I N K S   D E C O D E R  ")
     print(" --------------------------------- ")
     url = str(input(' Enter URL: ').strip())
-    dcUrl = urllib.parse.unquote(url)
-    dcUrl = dcUrl.replace('https://nam02.safelinks.protection.outlook.com/?url=', '')
+    unquotedUrl = urllib.parse.unquote(url)
+    dcUrl = unquotedUrl.replace('https://nam02.safelinks.protection.outlook.com/?url=', '')
     print(dcUrl)
+    # Track the decoder outcome without sending the decoded URL
+    pendo_track.track('decoder_completed', {
+        'decoder_type': 'safelinks',
+        'success': dcUrl != unquotedUrl,
+    })
     mainMenu()
 
 def urlscanio():
@@ -287,6 +315,13 @@ def urlscanio():
 
     response = requests.post('https://urlscan.io/api/v1/scan/', headers=headers, data='{"url": "%s", "%s": "on"}' % (url_to_scan, scan_type)).json()
 
+    scan_succeeded = False
+    verdicts_overall_score = None
+    verdicts_overall_malicious = None
+    urlscan_score = None
+    category_count = None
+    engine_verdict_count = None
+
     try:
         if 'successful' in response['message']:
             print('\nNow scanning %s. Check back in around 1 minute.' % url_to_scan)
@@ -298,6 +333,10 @@ def urlscanio():
             verdicts_overall_score = scan_results['verdicts']['overall']['score']
             verdicts_overall_malicious = scan_results['verdicts']['overall']['malicious']
             task_report_URL = scan_results['task']['reportURL']
+            urlscan_score = scan_results['verdicts']['urlscan']['score']
+            category_count = len(scan_results['verdicts']['urlscan']['categories'])
+            engine_verdict_count = len(scan_results['verdicts']['engines']['verdicts'])
+            scan_succeeded = True
 
             print("\nurlscan.io Report:")
             print("\nURL: " + task_url)
@@ -322,6 +361,17 @@ def urlscanio():
     except:
         print(' Error reaching URLScan.io')
 
+    # Track the scan outcome once, whether the scan returned a result or the submission failed
+    pendo_track.track('url_scan_completed', {
+        'scan_type': scan_type,
+        'scan_succeeded': scan_succeeded,
+        'verdicts_overall_score': verdicts_overall_score,
+        'verdicts_overall_malicious': verdicts_overall_malicious,
+        'urlscan_score': urlscan_score,
+        'category_count': category_count,
+        'engine_verdict_count': engine_verdict_count,
+    })
+
 def unshortenUrl():
     print("\n --------------------------------- ")
     print("   U R L   U N S H O R T E N E R  ")
@@ -335,13 +385,21 @@ def unshortenUrl():
 def b64Decoder():
     url = str(input(' Enter URL: ').strip())
 
+    b64_success = False
     try:
         b64 = str(base64.b64decode(url))
         a = re.split("'", b64)[1]
         print(" B64 String:     " + url)
         print(" Decoded String: " + a)
+        b64_success = True
     except:
         print(' No Base64 Encoded String Found')
+
+    # Track the decoder outcome without sending the decoded string
+    pendo_track.track('decoder_completed', {
+        'decoder_type': 'base64',
+        'success': b64_success,
+    })
 
     decoderMenu()
 
@@ -352,6 +410,7 @@ def cisco7Decoder():
            0x2c, 0x2e, 0x69, 0x79, 0x65, 0x77, 0x72, 0x6b, 0x6c,
            0x64, 0x4a, 0x4b, 0x44, 0x48, 0x53, 0x55, 0x42]
 
+    cisco7_success = False
     try:
         # the first 2 characters of the password are the starting index in the key array
         index = int(pw[:2],16)
@@ -365,9 +424,16 @@ def cisco7Decoder():
 
         pw_plaintext = ''.join(pw_chars)
         print("Password: " + pw_plaintext)
+        cisco7_success = True
 
     except Exception as e:
         print(e)
+
+    # Track the decoder outcome without sending the recovered password
+    pendo_track.track('decoder_completed', {
+        'decoder_type': 'cisco_password_7',
+        'success': cisco7_success,
+    })
 
     decoderMenu()
 
@@ -376,7 +442,14 @@ def unfurlUrl():
     unfurl_instance = core.Unfurl()
     unfurl_instance.add_to_queue(data_type='url', key=None, value=url_to_unfurl)
     unfurl_instance.parse_queue()
-    print(unfurl_instance.generate_text_tree())
+    unfurl_tree = unfurl_instance.generate_text_tree()
+    print(unfurl_tree)
+
+    # Track the decoder outcome without sending the unfurled URL
+    pendo_track.track('decoder_completed', {
+        'decoder_type': 'unfurl',
+        'success': bool(str(unfurl_tree).strip()),
+    })
 
     decoderMenu()
 
@@ -387,13 +460,28 @@ def repChecker():
     rawInput = input("Enter IP, URL or Email Address: ").split()
     ip = str(rawInput[0])
 
+    # Verdict values for the reputation_check_completed track event
+    vt_total = None
+    vt_positives = None
+    vt_average_score = None
+    is_tor_exit_node = None
+    badips_report_count = None
+    abuse_confidence_score = None
+    abuse_total_reports = None
+    try:
+        ipaddress.ip_address(ip)
+        input_type = 'ip'
+    except ValueError:
+        input_type = 'domain'
+
     s = re.findall(r'\S+@\S+', ip)
     if s:
+        input_type = 'email'
         print(' Email Detected...')
-        analyzeEmail(''.join(s))
+        analyzeEmail(''.join(s), entry_point='reputation_checker')
     else:
 
-        whoIsPrint(ip)
+        whoIsPrint(ip, entry_point='reputation_checker')
         wIP = socket.gethostbyname(ip)
         now = datetime.now()
 
@@ -421,6 +509,9 @@ def repChecker():
                     if result['positives'] != 0:
                         pos = pos +1
                 avg = pos/tot
+                vt_total = tot
+                vt_positives = pos
+                vt_average_score = round(avg, 4)
                 print("   No of Databases Checked: " + str(tot))
                 print("   No of Reportings: " + str(pos))
                 print("   Average Score:    " + str(avg))
@@ -449,6 +540,7 @@ def repChecker():
                     print("  " + i + " is a TOR Exit Node")
                     f.write("\n " + "  " + i + " is a TOR Exit Node")
                     c = c+1
+            is_tor_exit_node = c > 0
             if c == 0:
                 print("  " + wIP + " is NOT a TOR Exit Node")
                 f.write("\n " + wIP + " is NOT a TOR Exit Node")
@@ -471,6 +563,7 @@ def repChecker():
             result = response.json()
             print("  " + str(result['suc']))
             print("  Total Reports : " + str(result['ReporterCount']['sum']))
+            badips_report_count = result['ReporterCount']['sum']
             print("\n  IP has been reported in the following Categories:")
             f.write("  " + str(result['suc']))
             f.write("\n  Total Reports : " + str(result['ReporterCount']['sum']))
@@ -516,11 +609,25 @@ def repChecker():
             f.write("\n Abuse Score: " + str(req['data']['abuseConfidenceScore']) + "%")
             f.write("\n Last Report: " + str(req['data']['lastReportedAt']))
             f.close()
+            abuse_confidence_score = req['data']['abuseConfidenceScore']
+            abuse_total_reports = req['data']['totalReports']
 
         else:
             print("   Error Reaching ABUSE IPDB")
     except:
         print('   IP Not Found')
+
+    # Track the combined verdict once all reputation lookups have returned
+    pendo_track.track('reputation_check_completed', {
+        'input_type': input_type,
+        'vt_total': vt_total,
+        'vt_positives': vt_positives,
+        'vt_average_score': vt_average_score,
+        'is_tor_exit_node': is_tor_exit_node,
+        'badips_report_count': badips_report_count,
+        'abuse_confidence_score': abuse_confidence_score,
+        'abuse_total_reports': abuse_total_reports,
+    })
 
     print("\n\nChecking against IP blacklists: ")
     iplists.main(rawInput)
@@ -540,31 +647,45 @@ def dnsMenu():
 
 def reverseDnsLookup():
     d = str(input(" Enter IP to check: ").strip())
+    dns_success = False
     try:
         s = socket.gethostbyaddr(d)
         print('\n ' + s[0])
+        dns_success = True
     except:
         print(" Hostname not found")
+    # Track whether the reverse lookup resolved
+    pendo_track.track('dns_lookup_completed', {
+        'lookup_type': 'reverse',
+        'success': dns_success,
+    })
     dnsMenu()
 
 def dnsLookup():
     d = str(input(" Enter Domain Name to check: ").strip())
     d = re.sub("http://", "", d)
     d = re.sub("https://", "", d)
+    dns_success = False
     try:
         s = socket.gethostbyname(d)
         print('\n ' + s)
+        dns_success = True
     except:
         print("Website not found")
+    # Track whether the forward lookup resolved
+    pendo_track.track('dns_lookup_completed', {
+        'lookup_type': 'forward',
+        'success': dns_success,
+    })
     dnsMenu()
 
 def whoIs():
     ip = str(input(' Enter IP / Domain: ').strip())
-    whoIsPrint(ip)
+    whoIsPrint(ip, entry_point='dns_tools')
 
     dnsMenu()
 
-def whoIsPrint(ip):
+def whoIsPrint(ip, entry_point='dns_tools', resolved_from_domain=False):
     try:
         w = IPWhois(ip)
         w = w.lookup_whois()
@@ -608,6 +729,13 @@ def whoIsPrint(ip):
         f.write("\n Created:   " + str(w['nets'][0]['created']))
         f.write("\n Updated:   " + str(w['nets'][0]['updated']))
         f.close();
+        # Track the WHOIS record that was returned
+        pendo_track.track('whois_lookup_completed', {
+            'success': True,
+            'resolved_from_domain': resolved_from_domain,
+            'country': w['nets'][0]['country'],
+            'entry_point': entry_point,
+        })
         c = 0
     except:
         print("\n  IP Not Found - Checking Domains")
@@ -618,9 +746,15 @@ def whoIsPrint(ip):
                 s = socket.gethostbyname(ip)
                 print( '  Resolved Address: %s' % s)
                 c = 1
-                whoIsPrint(s)
+                whoIsPrint(s, entry_point=entry_point, resolved_from_domain=True)
         except:
             print(' IP or Domain not Found')
+            # Track the WHOIS lookup that returned no record
+            pendo_track.track('whois_lookup_completed', {
+                'success': False,
+                'resolved_from_domain': resolved_from_domain,
+                'entry_point': entry_point,
+            })
     return
 
 def hashMenu():
@@ -651,6 +785,16 @@ def hashText():
     print(" MD5 Hash: " + hashlib.md5(userinput.encode("utf-8")).hexdigest())
     hashMenu()
 
+def trackHashReputation(hash_source, apierror, result):
+    result = result if isinstance(result, dict) else {}
+    pendo_track.track('hash_reputation_checked', {
+        'hash_source': hash_source,
+        'response_code': result.get('response_code'),
+        'positives': result.get('positives'),
+        'total': result.get('total'),
+        'api_error': apierror,
+    })
+
 def hashRating():
     apierror = False
     # VT Hash Checker
@@ -674,6 +818,8 @@ def hashRating():
             print("   Report Link: " + "https://www.virustotal.com/gui/file/" + fileHash + "/detection")
         else:
             print("No Reponse")
+    # Track the VirusTotal verdict without sending the hash
+    trackHashReputation('manual_input', apierror, None if apierror else result)
     hashMenu()
 
 def hashAndFileUpload():
@@ -706,6 +852,8 @@ def hashAndFileUpload():
             print("   Report Link: " + "https://www.virustotal.com/gui/file/" + fileHash + "/detection")
         else:
             print("No Response")
+    # Track the VirusTotal verdict without sending the hash
+    trackHashReputation('file_upload', apierror, None if apierror else result)
     hashMenu()
 
 def phishingMenu():
@@ -722,6 +870,12 @@ def phishingMenu():
     phishingSwitch(input())
 
 def analyzePhish():
+    # Extraction results for the phishing_email_analyzed track event
+    file_open_error = False
+    header_error = False
+    proofpoint_links_decoded = 0
+    email_address_count = 0
+    ip_address_count = 0
     try:
         file = tkinter.filedialog.askopenfilename(initialdir="/", title="Select file")
         with open(file, encoding='Latin-1') as f:
@@ -734,6 +888,7 @@ def analyzePhish():
         outlook = win32com.client.Dispatch("Outlook.Application").GetNamespace("MAPI")
         msg = outlook.OpenSharedItem(file)
     except:
+        file_open_error = True
         print(' Error Opening File')
 
     print("\n Extracting Headers...")
@@ -748,6 +903,7 @@ def analyzePhish():
         print("   Created:   ", str(msg.CreationTime))
         s = str(msg.Body)
     except:
+        header_error = True
         print('   Header Error')
         f.close()
 
@@ -760,8 +916,10 @@ def analyzePhish():
             if match:
                 if match.group(1) == 'v1':
                     decodev1(b[0])
+                    proofpoint_links_decoded += 1
                 elif match.group(1) == 'v2':
                     decodev2(b[0])
+                    proofpoint_links_decoded += 1
             else:
                 if b[0] not in linksFoundList:
                     linksFoundList.append(b[0])
@@ -789,6 +947,7 @@ def analyzePhish():
 
         if len(a) == 0:
             print('   No Emails Found...')
+        email_address_count = len(emailList)
     except:
         print('   Emails Error')
         f.close()
@@ -798,6 +957,7 @@ def analyzePhish():
         ipList = []
         foundIP = re.findall(r'\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}', s)
         ipList.append(foundIP)
+        ip_address_count = len(set(foundIP))
 
         if not ipList:
             for each in ipList:
@@ -807,8 +967,18 @@ def analyzePhish():
     except:
         print('   IP error')
 
+    # Track the extraction results once headers, links, emails, and IPs are processed
+    pendo_track.track('phishing_email_analyzed', {
+        'links_found_count': len(linksFoundList),
+        'proofpoint_links_decoded': proofpoint_links_decoded,
+        'email_address_count': email_address_count,
+        'ip_address_count': ip_address_count,
+        'header_error': header_error,
+        'file_open_error': file_open_error,
+    })
+
     try:
-        analyzeEmail(msg.SenderEmailAddress)
+        analyzeEmail(msg.SenderEmailAddress, entry_point='phishing_email_analysis')
     except:
         print('')
 
@@ -831,10 +1001,16 @@ def haveIBeenPwnedPrintOut(acc):
         url = 'https://haveibeenpwned.com/api/v3/breachedaccount/%s' % acc
         userAgent = 'Sooty'
         headers = {'Content-Type': 'application/json', 'hibp-api-key': configvars.data['HIBP_API_KEY'], 'user-agent': userAgent}
+        hibp_status = None
+        breach_count = 0
+        data_class_count = 0
+        lookup_succeeded = False
         try:
             req = requests.get(url, headers=headers)
+            hibp_status = req.status_code
             response = req.json()
             lr = len(response)
+            breach_count = lr
             if lr != 0:
                 print('\n The account has been found in the following breaches: ')
                 for each in range(lr):
@@ -849,9 +1025,18 @@ def haveIBeenPwnedPrintOut(acc):
                     print('   Pwn Count:    %s' % breachResponse['PwnCount'])
                     for each in breachResponse['DataClasses']:
                         breachList.append(each)
+                    data_class_count += len(breachList)
                     print('   Data leaked: %s' % breachList)
+            lookup_succeeded = True
         except:
             print(' No Entries found in Database')
+        # Track the breach lookup without sending the email address.
+        # HIBP answers 404 when the account isn't in any breach, which is still a completed lookup.
+        pendo_track.track('breach_lookup_completed', {
+            'breach_count': breach_count if lookup_succeeded else 0,
+            'data_class_count': data_class_count,
+            'lookup_succeeded': lookup_succeeded or hibp_status == 404,
+        })
     except:
         print('')
 
@@ -861,12 +1046,12 @@ def analyzeEmailInput():
     print(" --------------------------------- ")
     try:
         email = str(input(' Enter Email Address to Analyze: ').strip())
-        analyzeEmail(email)
+        analyzeEmail(email, entry_point='phishing_menu')
         phishingMenu()
     except:
         print("   Error Scanning Email Address")
 
-def analyzeEmail(email):
+def analyzeEmail(email, entry_point='phishing_menu'):
 
     try:
         url = 'https://emailrep.io/'
@@ -879,6 +1064,7 @@ def analyzeEmail(email):
             response = requests.get(url, headers=headers)
         else:
             response = requests.get(url)
+        emailrep_status = response.status_code
         req = response.json()
         emailDomain = re.split('@', email)[1]
 
@@ -889,6 +1075,12 @@ def analyzeEmail(email):
             print(' Unauthorized / Invalid API Key (for Authenticated Requests)')
         if response.status_code == 429:
             print(' Too many requests, ')
+        if response.status_code != 200:
+            # Track the EmailRep lookup that returned no reputation data
+            pendo_track.track('email_reputation_analyzed', {
+                'status_code': emailrep_status,
+                'entry_point': entry_point,
+            })
         if response.status_code == 200:
             now = datetime.now() # current date and time
             today = now.strftime("%m-%d-%Y")
@@ -1008,6 +1200,21 @@ def analyzeEmail(email):
                 f.write('\n   %s' % each)
             f.close()
 
+            # Track the reputation verdict and risk flags without sending the address
+            pendo_track.track('email_reputation_analyzed', {
+                'status_code': emailrep_status,
+                'reputation': req['reputation'],
+                'suspicious': req['suspicious'],
+                'blacklisted': req['details']['blacklisted'],
+                'malicious_activity': req['details']['malicious_activity'],
+                'credentials_leaked': req['details']['credentials_leaked'],
+                'data_breach': req['details']['data_breach'],
+                'new_domain': req['details']['new_domain'],
+                'disposable': req['details']['disposable'],
+                'profile_count': len(req['details']['profiles']),
+                'entry_point': entry_point,
+            })
+
 
     except:
         print(' Error Analyzing Submitted Email')
@@ -1068,7 +1275,10 @@ def emailTemplateGen():
         x = re.sub("https://", "hxxps://", x)
         sanitizedLink = x
 
-    if 'API Key' not in configvars.data['VT_API_KEY']:
+    vt_api_key_set = 'API Key' not in configvars.data['VT_API_KEY']
+    vt_rate_limited = False
+    links_checked_count = 0
+    if vt_api_key_set:
         try:  # EAFP
             url = 'https://www.virustotal.com/vtapi/v2/url/report'
             for each in linksFoundList:
@@ -1076,6 +1286,7 @@ def emailTemplateGen():
                 params = {'apikey': configvars.data['VT_API_KEY'], 'resource': link}
                 response = requests.get(url, params=params)
                 result = response.json()
+                links_checked_count += 1
                 if result['response_code'] == 0:
                     print(" [Warn] URL not found in VirusTotal database!")
                     continue
@@ -1083,6 +1294,7 @@ def emailTemplateGen():
                     virusTotalAnalyze(result, sanitizedLink)
 
         except:
+            vt_rate_limited = True
             print("\n Threshold reached for VirusTotal: "
                   "\n   60 seconds remaining...")
             time.sleep(15)
@@ -1166,6 +1378,16 @@ def emailTemplateGen():
             print('\nWe appreciate your diligence in reporting this mail.')
 
         print('\nRegards,')
+
+        # Track the final classification once the response template has printed
+        pendo_track.track('phishing_response_template_generated', {
+            'classification': rc,
+            'reputation': req['reputation'],
+            'malicious_link_count': sum(1 for value in linksDict.values() if int(value) >= int(threshold)),
+            'links_checked_count': links_checked_count,
+            'vt_api_key_set': vt_api_key_set,
+            'vt_rate_limited': vt_rate_limited,
+        })
 
 def phishtankModule():
     if "phishtank" in configvars.data:

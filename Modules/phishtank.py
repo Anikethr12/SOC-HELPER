@@ -28,6 +28,11 @@ import time
 import urllib
 import json
 
+try:
+    from Modules import pendo_track
+except ImportError:  # Running this script on its own from the Modules folder
+    import pendo_track
+
 
 def db_validity(db_file):
     # Checking if DB exists or is too old
@@ -107,6 +112,12 @@ def urlcheck_db(local_db, db_file, url, domain):
             )
             related = True
 
+    # Track the local database result before printing it
+    if "db_hit" in locals():
+        track_lookup(local_db, "local_db", result, len(related_urls))
+    else:
+        track_lookup(local_db, "local_db", {"in_database": False}, len(related_urls))
+
     # Test if variables exist. If db_hit exist, we have a direct hit. If related exists, we
     # have hits on the domain name.
     if "db_hit" in locals():
@@ -144,11 +155,27 @@ def urlcheck_online(local_db, user_agent, api_key, url):
         # Checking response from webpage
         if response.status_code == 200:
             reply = response.json()
+            track_lookup(local_db, "online_api", reply["results"])
             urlReport(local_db, reply["results"])
         else:
             print("Error reaching PhishTank. Status code " + str(response.status_code))
     except Exception as exc:
         print(exc)
+
+
+def track_lookup(local_db, lookup_source, result, related_match_count=0):
+    # Send the PhishTank verdict to Pendo without the URL itself
+    in_database = str(result.get("in_database")).lower() in ("true", "yes")
+    properties = {
+        "local_db": local_db,
+        "lookup_source": lookup_source,
+        "in_database": in_database,
+        "related_match_count": related_match_count,
+    }
+    if in_database:
+        properties["verified"] = str(result.get("verified")).lower() in ("true", "yes")
+        properties["valid"] = str(result.get("valid")).lower() in ("true", "yes")
+    pendo_track.track("phishtank_url_checked", properties)
 
 
 def urlReport(local_db, result):  # Purely a printing function

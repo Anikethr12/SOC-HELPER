@@ -13,6 +13,11 @@ import json
 import requests
 import sys
 
+try:
+    from Modules import pendo_track
+except ImportError:  # Running this script on its own from the Modules folder
+    import pendo_track
+
 
 class userInput:
     def __init__(self, userInput):
@@ -110,6 +115,20 @@ def main(userInputList):
             )
             for ip in report:
                 print("     " + ip)
+
+    # Track the blocklist results once every list has been checked
+    listsWithHits = [listObj for listObj in blacklistObjs if len(listObj.hitlist) != 0]
+    ipVersions = sorted({ipObj.version for ipObj in ipObjs})
+    pendo_track.track(
+        "ip_blacklist_check_completed",
+        {
+            "ip_count": len(ipObjs),
+            "lists_checked_count": len(blacklistObjs),
+            "lists_with_hits_count": len(listsWithHits),
+            "hit_categories": sorted({listObj.category for listObj in listsWithHits}),
+            "ip_version": ",".join("ipv" + str(version) for version in ipVersions),
+        },
+    )
 
 
 if __name__ == "__main__":

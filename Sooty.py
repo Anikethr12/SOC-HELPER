@@ -23,6 +23,8 @@ import requests
 from ipwhois import IPWhois
 import tkinter
 import sys
+import getpass
+import threading
 
 from Modules import iplists
 from Modules import phishtank
@@ -43,12 +45,92 @@ try:
 except FileNotFoundError:
     print("Config.yaml not found. Check the example config file and rename to 'config.yaml'.")
 
+pendoTrackUrl = 'https://data.pendo.io/data/track'
+pendoVisitorMetadataUrl = 'https://app.pendo.io/api/v1/metadata/visitor/custom/value'
+pendoTimeout = 3
+
+mainMenuTools = {
+    '1': 'URL Sanitise',
+    '2': 'Decoders',
+    '3': 'Reputation Checker',
+    '4': 'DNS Tools',
+    '5': 'Hashing Function',
+    '6': 'Phishing Analysis',
+    '7': 'URL scan',
+    '9': 'Extras',
+    '0': 'Exit Tool'
+}
+
+def getConfigValue(name):
+    try:
+        value = configvars.data.get(name)
+    except NameError:
+        return None
+    if value is None:
+        return None
+    value = str(value).strip()
+    if not value or value.startswith('Enter '):
+        return None
+    return value
+
+def getPendoIntegrationKey():
+    return os.environ.get('PENDO_INTEGRATION_KEY') or getConfigValue('PENDO_INTEGRATION_KEY')
+
+def getPendoVisitorId():
+    try:
+        username = getpass.getuser()
+    except Exception:
+        username = 'unknown'
+    return hashlib.sha256((username + '@' + socket.gethostname()).encode()).hexdigest()
+
+pendoVisitorId = getPendoVisitorId()
+pendoUserRole = getConfigValue('USER_ROLE')
+
+def pendoPost(url, payload):
+    integrationKey = getPendoIntegrationKey()
+    if not integrationKey:
+        return
+    headers = {'Content-Type': 'application/json', 'x-pendo-integration-key': integrationKey}
+
+    def send():
+        try:
+            requests.post(url, headers=headers, json=payload, timeout=pendoTimeout)
+        except Exception:
+            pass
+
+    threading.Thread(target=send).start()
+
+def sendPendoVisitorMetadata():
+    if not pendoUserRole:
+        return
+    pendoPost(pendoVisitorMetadataUrl, [{'visitorId': pendoVisitorId, 'values': {'userRole': pendoUserRole}}])
+
+def trackMainMenuOption(choice):
+    validChoice = choice in mainMenuTools
+    properties = {
+        'option': choice if validChoice else 'invalid',
+        'toolName': mainMenuTools.get(choice, 'Unknown'),
+        'isExit': choice == '0',
+        'validChoice': validChoice,
+        'sootyVersion': versionNo
+    }
+    if pendoUserRole:
+        properties['userRole'] = pendoUserRole
+    pendoPost(pendoTrackUrl, {
+        'type': 'track',
+        'event': 'Main Menu Option Selected',
+        'visitorId': pendoVisitorId,
+        'timestamp': int(time.time() * 1000),
+        'properties': properties
+    })
+
 linksFoundList = []
 linksRatingList = []
 linksSanitized = []
 linksDict = {}
 
 def switchMenu(choice):
+    trackMainMenuOption(choice)
     if choice == '1':
         urlSanitise()
     if choice == '2':
@@ -1228,4 +1310,5 @@ def ghLink():
 
 if __name__ == '__main__':
     titleLogo()
+    sendPendoVisitorMetadata()
     mainMenu()

@@ -4,6 +4,11 @@ URLSCAN_IO_KEY: 'Enter urlscan.io API Key Here'
 HIBP_API_KEY: 'Enter HaveIBeenPwned API Key Here'
 EMAILREP_API_KEY: 'Enter EmailRep.io API Key Here'
 
+# Optional: Pendo usage analytics. PENDO_INTEGRATION_KEY can also be set as an environment variable.
+PENDO_INTEGRATION_KEY: Enter Pendo Integration Key Here
+# Optional: your role, sent to Pendo as visitor metadata (for example SOC Analyst, Penetration Tester, or Security Learner).
+USER_ROLE: SOC Analyst
+
 phishtank:
   appname: 'Enter Phishtank Application Name Here'
   api: 'Enter Phishtank API Key Here'
